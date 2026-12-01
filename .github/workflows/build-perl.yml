@@ -1,0 +1,295 @@
+name: Build Central Perl Archives
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        default: all
+        description: 'Runners/families to build (e.g. "freebsd,linux#arm" or "all")'
+        type: string
+      perl_version:
+        default: ''
+        description: 'Comma-separated Perl version(s) to build across selected setups (empty uses table defaults)'
+        type: string
+      table:
+        default: ''
+        description: 'Optional JSON setup table overriding the built-in Perl build portfolio'
+        type: string
+      dispatch_key:
+        default: ''
+        description: 'Optional deduplication key (e.g. asset filename) used by auto-dispatch'
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-perl.yml'
+
+#~ Per-asset concurrency group when auto-dispatched so parallel OS misses run
+#~ concurrently, while duplicate misses (e.g. linux + wasm) deduplicate.
+concurrency:
+  group: build-perl-${{ github.event.inputs.dispatch_key || github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan Missing Perl Builds
+    runs-on: ubuntu-latest
+    outputs:
+      direct_matrix: '${{ steps.plan.outputs.direct_matrix }}'
+      vm_matrix: '${{ steps.plan.outputs.vm_matrix }}'
+      has_direct: '${{ steps.plan.outputs.has_direct }}'
+      has_vm: '${{ steps.plan.outputs.has_vm }}'
+    steps:
+      - name: Check central releases and compute missing combinations
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_IN: ${{ toJSON(inputs.runner || 'all') }}
+          PERL_IN: ${{ toJSON(inputs.perl_version || '') }}
+          TABLE_IN: ${{ toJSON(inputs.table || '') }}
+          DEFAULT_TABLE: |
+            {
+              "dragonflybsd": [
+                {"name":"Intel","platform_name":"dragonflybsd","os":"dragonflybsd","os_version":"6.4.0","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","prepare":"pkg update && pkg upgrade -y && pkg install -y perl5 gcc gmake curl"}
+              ],
+              "linux": [
+                {"name":"Intel [Ubuntu 26.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-26.04","toolchain":"gcc"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc"},
+                {"name":"Intel [Ubuntu 22.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-22.04","toolchain":"gcc"},
+                {"name":"ARM [Ubuntu 26.04]","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-26.04-arm","toolchain":"clang"},
+                {"name":"ARM [Ubuntu 24.04]","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04-arm","toolchain":"clang"},
+                {"name":"ARM [Ubuntu 22.04]","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-22.04-arm","toolchain":"clang"},
+                {"name":"RISC-V [Ubuntu 24.04]","arch":"riscv64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04-riscv","toolchain":"gcc"}
+              ],
+              "macos": [
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"}
+              ],
+              "netbsd": [
+                {"name":"Intel","platform_name":"netbsd","os":"netbsd","os_version":"10.1","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","prepare":"export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/10.1/All && /usr/sbin/pkg_add perl curl gmake"},
+                {"name":"ARM","platform_name":"netbsd","os":"netbsd","os_version":"10.1","arch":"aarch64","toolchain":"gcc","perl_version":"5.42.0","prepare":"export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/10.1/All && /usr/sbin/pkg_add perl curl gmake"}
+              ],
+              "omnios": [
+                {"platform_name":"omnios","os":"omnios","os_version":"r151050","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","configure":"-A'ccflags=-D__EXTENSIONS__ -fno-lto'","prepare":"pkg install -v --accept developer/gcc13 system/header developer/build/make web/curl"},
+                {"platform_name":"omnios","os":"omnios","os_version":"r151056","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","configure":"-A'ccflags=-D__EXTENSIONS__ -fno-lto'","prepare":"pkg install -v --accept developer/gcc13 system/header developer/build/make web/curl"}
+              ],
+              "openbsd": [
+                {"name":"Intel","platform_name":"openbsd","os":"openbsd","os_version":"7.8","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","prepare":"pkg_add gmake curl"},
+                {"name":"ARM","platform_name":"openbsd","os":"openbsd","os_version":"7.8","arch":"aarch64","toolchain":"gcc","perl_version":"5.42.0","prepare":"pkg_add gmake curl"}
+              ],
+              "solaris": [
+                {"platform_name":"solaris","os":"solaris","os_version":"11.4","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","configure":"-A'ccflags=-D__EXTENSIONS__'","prepare":"pkg install -v --accept perl-538 gcc developer/build/make bash web/curl"}
+              ]
+            }
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess, sys
+
+          raw_table = json.loads(os.environ["TABLE_IN"]).strip() or os.environ["DEFAULT_TABLE"]
+          table = json.loads(raw_table)
+          if not isinstance(table, dict) or not table:
+              sys.exit("::error::Invalid setup table")
+
+          runner_sel = json.loads(os.environ["RUNNER_IN"]).strip() or "all"
+          perl_override = [p.strip() for p in json.loads(os.environ["PERL_IN"]).split(",") if p.strip()]
+
+          def canon_arch(a):
+              a = (a or "").strip().lower()
+              if a in ("x86-64", "x86_64", "x64", "intel", "amd64"):
+                  return "x86_64"
+              if a in ("arm", "arm64", "aarch64", "a64"):
+                  return "aarch64"
+              if a in ("riscv", "riscv64", "r64"):
+                  return "riscv64"
+              return a
+
+          selected_fams = {}
+          for part in runner_sel.split(","):
+              entry = part.strip().lower()
+              if not entry:
+                  continue
+              if entry == "all":
+                  selected_fams = {fam: set() for fam in table}
+                  break
+              if "#" in entry:
+                  fam, arch = entry.split("#", 1)
+                  c_arch = canon_arch(arch) or "__unknown__"
+              else:
+                  fam, c_arch = entry, None
+              if fam not in table:
+                  print(f"::warning::Ignoring unknown runner '{fam}'")
+                  continue
+              selected_fams.setdefault(fam, set())
+              if c_arch:
+                  selected_fams[fam].add(c_arch)
+
+          if not selected_fams:
+              sys.exit(f"::error::No matching runners for selector '{runner_sel}'")
+
+          def is_direct(os_name):
+              return os_name.startswith("ubuntu-") or os_name.startswith("macos-") or os_name.startswith("windows-")
+
+          candidates = []
+          seen_assets = set()
+          for fam, arch_filter in selected_fams.items():
+              for item in table.get(fam, []):
+                  os_name = item.get("os", "")
+                  if os_name.startswith("windows-") or item.get("platform_name") == "windows":
+                      continue
+                  if arch_filter and canon_arch(item.get("arch", "")) not in arch_filter:
+                      continue
+                  versions = perl_override if perl_override else ([item["perl_version"]] if item.get("perl_version") else [])
+                  for pver in versions:
+                      spec = dict(item)
+                      spec["perl_version"] = pver
+                      cfg = spec.get("configure", "") or ""
+                      cfg_hash = "default" if not cfg else hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:12]
+                      os_ver = spec.get("os_version", "") or ""
+                      toolchain = spec.get("toolchain") or "default"
+                      ver_part = f"-{os_ver}" if os_ver else ""
+                      asset = f"perl-{pver}-{os_name}{ver_part}-{spec['arch']}-{toolchain}-{cfg_hash}.tar.gz"
+                      if asset in seen_assets:
+                          continue
+                      seen_assets.add(asset)
+                      candidates.append((f"perl-{pver}", asset, spec))
+
+          existing_by_tag = {}
+          for tag in sorted({t for t, _, _ in candidates}):
+              res = subprocess.run(
+                  ["gh", "release", "view", tag, "--json", "assets", "--jq", ".assets[].name"],
+                  capture_output=True, text=True
+              )
+              if res.returncode == 0:
+                  existing_by_tag[tag] = set(line.strip() for line in res.stdout.splitlines() if line.strip())
+              else:
+                  existing_by_tag[tag] = set()
+
+          direct, vm = [], []
+          present, missing = [], []
+          for tag, asset, spec in candidates:
+              if asset in existing_by_tag.get(tag, set()):
+                  present.append((tag, asset))
+                  continue
+              missing.append((tag, asset))
+              if is_direct(spec["os"]):
+                  direct.append(spec)
+              else:
+                  vm.append(spec)
+
+          summary = [
+              "## Central Perl Build Plan",
+              f"- Combinations evaluated: **{len(candidates)}**",
+              f"- Already cached in GitHub Releases (immutable, skipped): **{len(present)}**",
+              f"- Missing combinations to build: **{len(missing)}** ({len(direct)} direct, {len(vm)} VM)",
+          ]
+          if missing:
+              summary.append("")
+              summary.append("### Missing Archives")
+              for tag, asset in missing:
+                  summary.append(f"- `{tag}` / `{asset}`")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("\n".join(summary) + "\n")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"direct_matrix={json.dumps(direct, separators=(',', ':'))}\n")
+              fh.write(f"vm_matrix={json.dumps(vm, separators=(',', ':'))}\n")
+              fh.write(f"has_direct={'true' if direct else 'false'}\n")
+              fh.write(f"has_vm={'true' if vm else 'false'}\n")
+          PY
+
+  build_direct:
+    name: Build Direct Perl Archives
+    needs: plan
+    if: needs.plan.outputs.has_direct == 'true'
+    uses: ./.github/workflows/run-direct.yml
+    secrets: inherit
+    with:
+      matrix: ${{ needs.plan.outputs.direct_matrix }}
+      task: 'perl -V'
+      export_perl_archive: true
+      fallback_build: true
+
+  build_vm:
+    name: Build VM Perl Archives
+    needs: plan
+    if: needs.plan.outputs.has_vm == 'true'
+    uses: ./.github/workflows/run-vm.yml
+    secrets: inherit
+    with:
+      matrix: ${{ needs.plan.outputs.vm_matrix }}
+      task: 'perl -V'
+      export_perl_archive: true
+      fallback_build: true
+
+  publish:
+    name: Publish Immutable Perl Archives
+    if: always() && (needs.plan.outputs.has_direct == 'true' || needs.plan.outputs.has_vm == 'true')
+    needs: [plan, build_direct, build_vm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built Perl archive artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: perl-archive-*
+          path: archives/
+          merge-multiple: true
+
+      - name: Upload missing archives to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          metas=(archives/*.meta.json)
+          if [ "${#metas[@]}" -eq 0 ]; then
+            echo "No built Perl archives to publish."
+            exit 0
+          fi
+
+          echo "## Published Central Perl Archives" >> "$GITHUB_STEP_SUMMARY"
+          for meta in "${metas[@]}"; do
+            tag="$(jq -r '.release_tag' "$meta")"
+            pver="$(jq -r '.perl_version' "$meta")"
+            asset="$(jq -r '.asset_name' "$meta")"
+            tar_file="archives/${asset}"
+            sha_file="archives/${asset}.sha256"
+
+            if [ ! -f "$tar_file" ] || [ ! -f "$sha_file" ]; then
+              echo "::error::Missing archive or checksum for ${asset}"
+              exit 1
+            fi
+
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" \
+                --title "Pre-built Perl ${pver}" \
+                --notes "Immutable pre-built Perl ${pver} installation archives for workflow-testing." \
+                --target "$GITHUB_SHA" || true
+              for _ in 1 2 3; do
+                gh release view "$tag" >/dev/null 2>&1 && break
+                sleep 2
+              done
+              gh release view "$tag" >/dev/null 2>&1
+            fi
+
+            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
+              echo "::notice::${asset} already exists on ${tag}; leaving original unmodified."
+              echo "- \`${tag}\` / \`${asset}\` (already exists, kept original)" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            # Never pass --clobber so GitHub Releases also enforces immutability
+            if ! gh release upload "$tag" "$tar_file" "$sha_file"; then
+              if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
+                echo "::notice::${asset} was published concurrently on ${tag}; leaving original unmodified."
+                echo "- \`${tag}\` / \`${asset}\` (already exists, kept original)" >> "$GITHUB_STEP_SUMMARY"
+                continue
+              fi
+              exit 1
+            fi
+            echo "- \`${tag}\` / \`${asset}\` (published)" >> "$GITHUB_STEP_SUMMARY"
+          done

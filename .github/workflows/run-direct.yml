@@ -35,6 +35,40 @@ on:
         required: false
         type: string
         default: ''
+      perl_repo:
+        description: >
+          GitHub repository (owner/name) hosting pre-built Perl release
+          archives. Defaults to sanko/workflow-testing.
+        required: false
+        type: string
+        default: 'sanko/workflow-testing'
+      perl_ref:
+        description: >
+          Branch/ref in perl_repo containing build-perl.yml when auto-dispatching
+          missing combinations. Defaults to main.
+        required: false
+        type: string
+        default: 'main'
+      export_perl_archive:
+        description: >
+          Internal flag used by build-perl.yml to package and upload the built
+          Perl archive as a workflow artifact.
+        required: false
+        type: boolean
+        default: false
+      fallback_build:
+        description: >
+          Build Perl from source if no matching central archive is found.
+          When false, a missing central archive fails the job.
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      BUILD_PERL_TOKEN:
+        description: >
+          Optional fine-grained PAT (Actions: write on perl_repo) used to
+          automatically trigger build-perl.yml when a Perl archive is missing.
+        required: false
 
 jobs:
   #~ The caller prunes the matrix before calling (see the setup job in ci.yml),
@@ -82,7 +116,7 @@ jobs:
           elif command -v python >/dev/null 2>&1; then
             id=$(printf '%s' "$IDENTITY" | python -c 'import sys,hashlib;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])')
           else
-            id=$(printf '%s' "$IDENTITY" | perl -MDigest::SHA=sha256_hex -e 'print substr(sha256_hex(<STDIN>),0,8)')
+            id=$(printf '%s' "$IDENTITY" | perl -MDigest::SHA=sha256_hex -e 'local $/; print substr(sha256_hex(<STDIN>),0,8)')
           fi
           echo "JOBID=${id}" >> "$GITHUB_ENV"
           #~ Spaces and forward slashes are the most common problematic
@@ -137,38 +171,116 @@ jobs:
             exit 1
           }
 
-      #~ Strict cache key: every component that changes the produced binary
-      #~ is in the key, so a hit always means "this exact perl". No loose
-      #~ restore-keys: restoring a differently-configured build would be
-      #~ worse than rebuilding.
-      - name: Compute perl cache key
+      #~ Deterministic central archive identity for this Perl combination.
+      - name: Compute perl archive identity
         if: matrix.perl_version != ''
-        id: perlcache
+        id: perlarchive
         shell: bash
+        env:
+          CFG_JSON: ${{ toJSON(matrix.configure || '') }}
+          TOOLCHAIN: ${{ matrix.toolchain || 'default' }}
         run: |
-          flags="${{ matrix.configure }}"
-          flags="${flags// /_}"; flags="${flags//-/}"
-          echo "suffix=${{ matrix.perl_version }}-${flags}" >> "$GITHUB_OUTPUT"
+          if command -v python3 >/dev/null 2>&1; then
+            cfg_hash="$(python3 -c 'import hashlib,json,os; cfg=json.loads(os.environ["CFG_JSON"]) or ""; print("default" if not cfg else hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:12])')"
+          else
+            cfg_raw="$(printf '%s' "$CFG_JSON" | jq -r .)"
+            if [ -z "$cfg_raw" ]; then
+              cfg_hash='default'
+            elif command -v sha256sum >/dev/null 2>&1; then
+              cfg_hash="$(printf '%s' "$cfg_raw" | sha256sum | cut -c1-12)"
+            elif command -v shasum >/dev/null 2>&1; then
+              cfg_hash="$(printf '%s' "$cfg_raw" | shasum -a 256 | cut -c1-12)"
+            else
+              cfg_hash="$(printf '%s' "$cfg_raw" | perl -MDigest::SHA=sha256_hex -e 'local $/; print substr(sha256_hex(<STDIN>),0,12)')"
+            fi
+          fi
+          tag="perl-${{ matrix.perl_version }}"
+          asset="perl-${{ matrix.perl_version }}-${{ matrix.os }}-${{ matrix.arch }}-${TOOLCHAIN}-${cfg_hash}.tar.gz"
+          echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "asset_name=${asset}" >> "$GITHUB_OUTPUT"
+          echo "download_url=https://github.com/${{ inputs.perl_repo }}/releases/download/${tag}/${asset}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache source-built perl
-        if: matrix.perl_version != ''
-        uses: actions/cache@v6.1.0
-        with:
-          path: perl-dist
-          key: perl-dist-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.toolchain }}-${{ steps.perlcache.outputs.suffix }}
+      - name: Fetch central Perl archive
+        if: matrix.perl_version != '' && !inputs.export_perl_archive
+        id: fetchperl
+        shell: bash
+        env:
+          BUILD_PERL_TOKEN: ${{ secrets.BUILD_PERL_TOKEN }}
+          ENTRY_JSON: ${{ toJSON(matrix) }}
+        run: |
+          url="${{ steps.perlarchive.outputs.download_url }}"
+          asset="${{ steps.perlarchive.outputs.asset_name }}"
+          echo "Checking central Perl archive: ${url}"
+          if curl -fsSL --retry 3 -o .ci-perl-dist.tar.gz "${url}"; then
+            if curl -fsSL --retry 3 -o .ci-perl-dist.tar.gz.sha256 "${url}.sha256" 2>/dev/null; then
+              expected="$(awk '{print $1}' .ci-perl-dist.tar.gz.sha256)"
+              if command -v sha256sum >/dev/null 2>&1; then
+                actual="$(sha256sum .ci-perl-dist.tar.gz | awk '{print $1}')"
+              elif command -v shasum >/dev/null 2>&1; then
+                actual="$(shasum -a 256 .ci-perl-dist.tar.gz | awk '{print $1}')"
+              else
+                actual="$(python3 -c 'import sys,hashlib;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' .ci-perl-dist.tar.gz)"
+              fi
+              if [ "$expected" != "$actual" ]; then
+                echo "::error::SHA-256 mismatch for .ci-perl-dist.tar.gz (expected ${expected}, got ${actual})"
+                exit 1
+              fi
+            fi
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -f .ci-perl-dist.tar.gz .ci-perl-dist.tar.gz.sha256
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            if [ -n "${BUILD_PERL_TOKEN:-}" ]; then
+              single_table="$(jq -cn --argjson entry "$ENTRY_JSON" '{(($entry.platform_name // $entry.os)): [$entry]}')"
+              payload="$(jq -cn \
+                --arg ref "${{ inputs.perl_ref }}" \
+                --arg table "$single_table" \
+                --arg dispatch_key "$asset" \
+                '{ref: $ref, inputs: {runner: "all", table: $table, dispatch_key: $dispatch_key}}')"
+              http_code="$(curl -sS -o /tmp/dispatch-resp.txt -w '%{http_code}' -X POST \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer ${BUILD_PERL_TOKEN}" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/${{ inputs.perl_repo }}/actions/workflows/build-perl.yml/dispatches" \
+                -d "$payload" || true)"
+              if [ "$http_code" = "204" ]; then
+                echo "::notice::Triggered central Perl build in ${{ inputs.perl_repo }} for ${asset}."
+              else
+                echo "::warning::Auto-dispatch to ${{ inputs.perl_repo }} failed (HTTP ${http_code}): $(cat /tmp/dispatch-resp.txt 2>/dev/null || true)"
+              fi
+              rm -f /tmp/dispatch-resp.txt
+            fi
+            if [ "${{ inputs.fallback_build }}" != "true" ]; then
+              echo "::error::Pre-built Perl archive not found at ${url}"
+              exit 1
+            fi
+            echo "::warning::Pre-built Perl archive not found at ${url}; falling back to building from source"
+          fi
 
-      - name: Build perl from source
-        if: matrix.perl_version != ''
+      - name: Extract central Perl archive
+        if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found == 'true'
         shell: bash
         run: |
           set -e
-          if [ -x "$(pwd)/perl-dist/bin/perl" ]; then
-            echo "Using cached source-built perl from perl-dist"
-            echo "$(pwd)/perl-dist/bin" >> "$GITHUB_PATH"
-            exit 0
-          fi
+          mkdir -p "$(pwd)/perl-dist"
+          gzip -dc .ci-perl-dist.tar.gz | (cd "$(pwd)/perl-dist" && tar -xpf -)
+          rm -f .ci-perl-dist.tar.gz .ci-perl-dist.tar.gz.sha256
+          if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
+          ln -s "$(pwd)/perl-dist" /tmp/perl-dist
+          [ -x /tmp/perl-dist/bin/perl ]
+          echo "/tmp/perl-dist/bin" >> "$GITHUB_PATH"
+
+      - name: Build perl from source
+        if: matrix.perl_version != '' && (inputs.export_perl_archive || steps.fetchperl.outputs.found != 'true')
+        shell: bash
+        run: |
+          set -e
+          start="$(pwd)"
+          mkdir -p "${start}/perl-dist"
+          if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
+          ln -s "${start}/perl-dist" /tmp/perl-dist
           ver="${{ matrix.perl_version }}"
-          prefix="$(pwd)/perl-dist"
+          prefix="/tmp/perl-dist"
           url="https://www.cpan.org/src/5.0/perl-${ver}.tar.gz"
           echo "Fetching ${url}"
           if command -v curl >/dev/null 2>&1; then
@@ -187,8 +299,15 @@ jobs:
           sh Configure -des "-Dprefix=${prefix}" -Dman1dir=none -Dman3dir=none ${{ matrix.configure }}
           "${MAKE}" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
           "${MAKE}" install
+          cd "${start}"
           #~ Sentinel: never report success without a built perl binary.
           [ -x "${prefix}/bin/perl" ]
+          if [ "${{ inputs.export_perl_archive }}" = "true" ]; then
+            asset="${{ steps.perlarchive.outputs.asset_name }}"
+            echo "Packaging central Perl archive ${asset}"
+            (cd "${start}/perl-dist" && tar -cf - .) | gzip -c > "${start}/${asset}"
+          fi
+          rm -rf "perl-${ver}" perl.tar.gz
           #~ Subsequent steps (task + info) resolve `perl` to the fresh build.
           echo "${prefix}/bin" >> "$GITHUB_PATH"
 
@@ -218,6 +337,37 @@ jobs:
           #~ run tests.
           ${{ inputs.test_files && format('export TEST_FILES={0};', inputs.test_files) || '' }}
           ${{ inputs.task || format('perl build.pl --compiler={0} coverage', matrix.toolchain) }}
+
+      - name: Prepare perl archive metadata
+        if: success() && inputs.export_perl_archive && matrix.perl_version != ''
+        shell: bash
+        run: |
+          asset="${{ steps.perlarchive.outputs.asset_name }}"
+          [ -f "$asset" ] || { echo "::error::Missing packaged archive ${asset}"; exit 1; }
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$asset" > "${asset}.sha256"
+          elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 "$asset" > "${asset}.sha256"
+          else
+            python3 -c 'import sys,hashlib;h=hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest();print(f"{h}  {sys.argv[1]}")' "$asset" > "${asset}.sha256"
+          fi
+          jq -n \
+            --arg release_tag '${{ steps.perlarchive.outputs.release_tag }}' \
+            --arg perl_version '${{ matrix.perl_version }}' \
+            --arg asset_name "$asset" \
+            '{release_tag:$release_tag,perl_version:$perl_version,asset_name:$asset_name}' \
+            > "${asset}.meta.json"
+
+      - name: Upload perl archive artifact
+        if: success() && inputs.export_perl_archive && matrix.perl_version != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: perl-archive-${{ env.JOBID }}
+          path: |
+            ${{ steps.perlarchive.outputs.asset_name }}
+            ${{ steps.perlarchive.outputs.asset_name }}.sha256
+            ${{ steps.perlarchive.outputs.asset_name }}.meta.json
+          retention-days: 1
 
       - name: Collect environment info
         if: always()

@@ -11,8 +11,9 @@ on:
           JSON array of setups for this OS family, already pruned to what the
           caller asked for. Item fields: platform_name (required), os (required),
           arch (required). Optional fields: name (overrides the auto-generated
-          job name), toolchain, prepare, variant, perl_version, configure. The
-          os selects the VM image.
+          job name), toolchain, prepare, variant, perl_version, configure,
+          os_version (overrides the workflow-level os_version input). The os
+          selects the VM image.
         required: true
         type: string
       os_version:
@@ -52,6 +53,40 @@ on:
         required: false
         type: string
         default: ''
+      perl_repo:
+        description: >
+          GitHub repository (owner/name) hosting pre-built Perl release
+          archives. Defaults to sanko/workflow-testing.
+        required: false
+        type: string
+        default: 'sanko/workflow-testing'
+      perl_ref:
+        description: >
+          Branch/ref in perl_repo containing build-perl.yml when auto-dispatching
+          missing combinations. Defaults to main.
+        required: false
+        type: string
+        default: 'main'
+      export_perl_archive:
+        description: >
+          Internal flag used by build-perl.yml to package and upload the built
+          Perl archive as a workflow artifact.
+        required: false
+        type: boolean
+        default: false
+      fallback_build:
+        description: >
+          Build Perl from source inside the VM if no matching central archive
+          is found. When false, a missing central archive fails the job.
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      BUILD_PERL_TOKEN:
+        description: >
+          Optional fine-grained PAT (Actions: write on perl_repo) used to
+          automatically trigger build-perl.yml when a Perl archive is missing.
+        required: false
 
 jobs:
   #~ The caller prunes the matrix before calling (see the setup job in ci.yml),
@@ -100,7 +135,7 @@ jobs:
           elif command -v python >/dev/null 2>&1; then
             id=$(printf '%s' "$IDENTITY" | python -c 'import sys,hashlib;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])')
           else
-            id=$(printf '%s' "$IDENTITY" | perl -MDigest::SHA=sha256_hex -e 'print substr(sha256_hex(<STDIN>),0,8)')
+            id=$(printf '%s' "$IDENTITY" | perl -MDigest::SHA=sha256_hex -e 'local $/; print substr(sha256_hex(<STDIN>),0,8)')
           fi
           echo "JOBID=${id}" >> "$GITHUB_ENV"
           #~ Spaces and forward slashes are the most common problematic
@@ -113,26 +148,87 @@ jobs:
           fi
           echo "FNAME=${fname}-${id}" >> "$GITHUB_ENV"
 
-      #~ Strict cache key: every component that changes the produced binary
-      #~ is in the key, so a hit always means "this exact perl". No loose
-      #~ restore-keys: restoring a differently-configured build would be
-      #~ worse than rebuilding. The VM syncs perl-dist in before its run
-      #~ blocks and back out afterwards, so host-side caching just works.
-      - name: Compute perl cache key
+      - name: Compute perl archive identity
         if: matrix.perl_version != ''
-        id: perlcache
+        id: perlarchive
         shell: bash
+        env:
+          CFG_JSON: ${{ toJSON(matrix.configure || '') }}
+          OS_VER: ${{ matrix.os_version || inputs.os_version || '' }}
+          TOOLCHAIN: ${{ matrix.toolchain || 'default' }}
         run: |
-          flags="${{ matrix.configure }}"
-          flags="${flags// /_}"; flags="${flags//-/}"
-          echo "suffix=${{ matrix.perl_version }}-${flags}" >> "$GITHUB_OUTPUT"
+          cfg_hash="$(python3 - <<'PY'
+          import hashlib, json, os
+          cfg = json.loads(os.environ["CFG_JSON"]) or ""
+          print("default" if not cfg else hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:12])
+          PY
+          )"
+          ver_part=''
+          if [ -n "$OS_VER" ]; then
+            ver_part="-${OS_VER}"
+          fi
+          tag="perl-${{ matrix.perl_version }}"
+          asset="perl-${{ matrix.perl_version }}-${{ matrix.os }}${ver_part}-${{ matrix.arch }}-${TOOLCHAIN}-${cfg_hash}.tar.gz"
+          echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "asset_name=${asset}" >> "$GITHUB_OUTPUT"
+          echo "download_url=https://github.com/${{ inputs.perl_repo }}/releases/download/${tag}/${asset}" >> "$GITHUB_OUTPUT"
 
-      - name: Cache source-built perl
-        if: matrix.perl_version != ''
-        uses: actions/cache@v6.1.0
-        with:
-          path: perl-dist
-          key: perl-dist-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.toolchain }}-${{ steps.perlcache.outputs.suffix }}
+      #~ Download once on the ubuntu-latest host so vmactions syncs a single
+      #~ compressed archive into the guest rather than thousands of files.
+      - name: Fetch central Perl archive
+        if: matrix.perl_version != '' && !inputs.export_perl_archive
+        id: fetchperl
+        shell: bash
+        env:
+          BUILD_PERL_TOKEN: ${{ secrets.BUILD_PERL_TOKEN }}
+          ENTRY_JSON: ${{ toJSON(matrix) }}
+          OS_VER: ${{ matrix.os_version || inputs.os_version || '' }}
+        run: |
+          url="${{ steps.perlarchive.outputs.download_url }}"
+          asset="${{ steps.perlarchive.outputs.asset_name }}"
+          echo "Checking central Perl archive: ${url}"
+          if curl -fsSL --retry 3 -o .ci-perl-dist.tar.gz "${url}"; then
+            if curl -fsSL --retry 3 -o .ci-perl-dist.tar.gz.sha256 "${url}.sha256" 2>/dev/null; then
+              expected="$(awk '{print $1}' .ci-perl-dist.tar.gz.sha256)"
+              actual="$(sha256sum .ci-perl-dist.tar.gz | awk '{print $1}')"
+              if [ "$expected" != "$actual" ]; then
+                echo "::error::SHA-256 mismatch for .ci-perl-dist.tar.gz (expected ${expected}, got ${actual})"
+                exit 1
+              fi
+            fi
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            rm -f .ci-perl-dist.tar.gz .ci-perl-dist.tar.gz.sha256
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            if [ -n "${BUILD_PERL_TOKEN:-}" ]; then
+              single_table="$(jq -cn \
+                --arg os_ver "$OS_VER" \
+                --argjson entry "$ENTRY_JSON" \
+                '{(($entry.platform_name // $entry.os)): [($entry + (if $os_ver != "" then {os_version: $os_ver} else {} end))]}')"
+              payload="$(jq -cn \
+                --arg ref "${{ inputs.perl_ref }}" \
+                --arg table "$single_table" \
+                --arg dispatch_key "$asset" \
+                '{ref: $ref, inputs: {runner: "all", table: $table, dispatch_key: $dispatch_key}}')"
+              http_code="$(curl -sS -o /tmp/dispatch-resp.txt -w '%{http_code}' -X POST \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer ${BUILD_PERL_TOKEN}" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/${{ inputs.perl_repo }}/actions/workflows/build-perl.yml/dispatches" \
+                -d "$payload" || true)"
+              if [ "$http_code" = "204" ]; then
+                echo "::notice::Triggered central Perl build in ${{ inputs.perl_repo }} for ${asset}."
+              else
+                echo "::warning::Auto-dispatch to ${{ inputs.perl_repo }} failed (HTTP ${http_code}): $(cat /tmp/dispatch-resp.txt 2>/dev/null || true)"
+              fi
+              rm -f /tmp/dispatch-resp.txt
+            fi
+            if [ "${{ inputs.fallback_build }}" != "true" ]; then
+              echo "::error::Pre-built Perl archive not found at ${url}"
+              exit 1
+            fi
+            echo "::warning::Pre-built Perl archive not found at ${url}; falling back to building from source inside VM"
+          fi
 
       #~ Written on the host, sourced inside the VM run script below (local
       #~ composite actions cannot be used cross-repo, so this is a file).
@@ -140,12 +236,16 @@ jobs:
         shell: bash
         run: |
           cat > .ci-build-perl.sh <<'EOF'
-          #~ Fetch, configure, build and install perl into ./perl-dist.
+          #~ Fetch, configure, build and install perl into /tmp/perl-dist
+          #~ (symlinked to ./perl-dist so prefix is relocatable across repos).
           #~ Usage: ci_build_perl <full-version> [extra ./Configure flags...]
           ci_build_perl() {
             ver="$1"; shift
             start="$(pwd)"
-            prefix="$(pwd)/perl-dist"
+            mkdir -p "${start}/perl-dist"
+            if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
+            ln -s "${start}/perl-dist" /tmp/perl-dist
+            prefix="/tmp/perl-dist"
             url="https://www.cpan.org/src/5.0/perl-${ver}.tar.gz"
             echo "Fetching ${url}"
             #~ No bare `set -e` here: a silent subshell exit turns a failed
@@ -169,7 +269,7 @@ jobs:
             tar -xf "perl-${ver}.tar"
             rc=$?
             [ "$rc" -eq 0 ] || { echo "!! ci_build_perl: extracting perl-${ver}.tar failed (exit ${rc})" >&2; exit 1; }
-            rm -f "perl-${ver}.tar"
+            rm -f "perl-${ver}.tar" perl.tar.gz
             cd "perl-${ver}" || { echo "!! ci_build_perl: cannot cd into perl-${ver}" >&2; exit 1; }
             MAKE=make
             command -v gmake >/dev/null 2>&1 && MAKE=gmake
@@ -184,8 +284,7 @@ jobs:
             #~ "-j observer-auth=..." , aborting with "argument ... to option
             #~ '-j' must be a positive number" on FreeBSD/other *BSD (the
             #~ nested make is the OS/bundled make, not gmake). Any -jN spawns
-            #~ the jobserver, so the only reliable fix is a serial build. It
-            #~ is a one-time cost: the result is cached in perl-dist.
+            #~ the jobserver, so the only reliable fix is a serial build.
             "${MAKE}"
             rc=$?
             [ "$rc" -eq 0 ] || { echo "!! ci_build_perl: make FAILED (exit ${rc})" >&2; exit 1; }
@@ -202,39 +301,46 @@ jobs:
             #~ root, and a leftover cwd inside perl-${ver} made `cpanm .`
             #~ configure perl's own source instead of the module under test.
             cd "${start}" || { echo "!! ci_build_perl: cannot cd back to ${start}" >&2; exit 1; }
+            rm -rf "perl-${ver}"
             echo "== perl-${ver} built and installed OK"
           }
           EOF
 
       #~ The in-VM task body, written once on the host and invoked by every VM
-      #~ step in the table below. This is what keeps that table to a handful of
-      #~ lines per family; it used to be pasted into all 26 steps verbatim, at
-      #~ ~48 lines each. The quoted heredoc delimiter means the shell writes
-      #~ this body through untouched -- no expansion of the `$(pwd)`/`$?` the
-      #~ body depends on -- while `${{ }}` above it is still substituted by the
-      #~ Actions expression engine before bash ever sees the step.
-      #~
-      #~ Invoked as plain `sh`, never `sh -e`: the body below turns errexit on
-      #~ and off itself around the task, and an inherited -e would abort inside
-      #~ the perl build before its explicit status check could report.
+      #~ step in the table below.
       - name: Write in-VM task script
         shell: bash
         run: |
           cat > .vm-task.sh <<'EOF'
-          #~ Build perl from source when the setup requests it. The shared
-          #~ workspace syncs .perl-version back to the host info step.
+          #~ Provision perl from the pre-fetched central archive, or build from
+          #~ source when missing / exporting. Symlink /tmp/perl-dist -> ./perl-dist
+          #~ so the compiled prefix matches across all callers.
           if [ -n '${{ matrix.perl_version }}' ]; then
-            if [ ! -x "$(pwd)/perl-dist/bin/perl" ]; then
+            mkdir -p "$(pwd)/perl-dist"
+            if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
+            ln -s "$(pwd)/perl-dist" /tmp/perl-dist
+            if [ -f .ci-perl-dist.tar.gz ]; then
+              echo "Extracting pre-built central Perl archive"
+              gzip -dc .ci-perl-dist.tar.gz | (cd "$(pwd)/perl-dist" && tar -xpf -)
+              status=$?
+              rm -f .ci-perl-dist.tar.gz .ci-perl-dist.tar.gz.sha256
+              [ "$status" -eq 0 ] || { echo "!! failed to extract .ci-perl-dist.tar.gz" >&2; exit 1; }
+            else
               . ./.ci-build-perl.sh
               #~ Plain call + explicit status check: invoking the function
               #~ inside `||`/`if` would suppress errexit inside it.
               ci_build_perl '${{ matrix.perl_version }}' ${{ matrix.configure }}
               status=$?
               [ "$status" -eq 0 ] || exit 1
-            else
-              echo "Using cached source-built perl from perl-dist"
+              if [ '${{ inputs.export_perl_archive }}' = 'true' ]; then
+                echo "Packaging central Perl archive ${{ steps.perlarchive.outputs.asset_name }}"
+                (cd "$(pwd)/perl-dist" && tar -cf - .) | gzip -c > '${{ steps.perlarchive.outputs.asset_name }}'
+                status=$?
+                [ "$status" -eq 0 ] || { echo "!! failed to package Perl archive" >&2; exit 1; }
+              fi
             fi
-            PATH="$(pwd)/perl-dist/bin:$PATH"
+            [ -x /tmp/perl-dist/bin/perl ] || { echo "!! /tmp/perl-dist/bin/perl missing" >&2; exit 1; }
+            PATH="/tmp/perl-dist/bin:$PATH"
           fi
           #~ Capture the perl version inside the VM for the host info step.
           perl -e 'printf "%vd", $^V' > .perl-version 2>/dev/null || true
@@ -255,31 +361,21 @@ jobs:
           set -e
           #~ Surface any in-VM crash report even when the task failed.
           cat /tmp/parataxis-crash.log 2>/dev/null || true
+          #~ Remove extracted perl-dist so vmactions does not sync thousands of
+          #~ files back to the host on teardown (in export mode, only the single
+          #~ packaged .tar.gz needs to sync back).
+          if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; fi
+          rm -rf "$(pwd)/perl-dist"
           exit $para_task_status
           EOF
 
       #~ One step per VM family, gated on its own `matrix.os`.
-      #~
-      #~ `uses:` is the one field GitHub refuses to evaluate as an expression,
-      #~ so this dispatch cannot be data-driven: a caller cannot pass the
-      #~ vmaction it wants, and wiring the choice into `with:` is not possible
-      #~ either. One `uses:` line per family is the irreducible cost; the shared
-      #~ run body above is what keeps it from being more than that.
-      #~
-      #~ Arch: most of these publish an x86_64 image and nothing else, so
-      #~ matrix.arch has to stay x86_64 for them; the README's VM families
-      #~ table says which images each action has. ReactOS (i386) and RISC OS
-      #~ (armv7) are the other way round -- a single image that is not
-      #~ x86_64 -- so those two steps take no arch and run their only image.
-      #~ s390x and ppc64le, which AlmaLinux, Debian, Rocky Linux and Ubuntu
-      #~ also publish, are not modelled by canon_arch in
-      #~ generate-matrix.yml yet.
 
       - name: Build and Test in FreeBSD
         if: matrix.os == 'freebsd'
         uses: vmactions/freebsd-vm@v1.6.0
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -289,7 +385,7 @@ jobs:
         if: matrix.os == 'openbsd'
         uses: vmactions/openbsd-vm@v1.4.9
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -299,7 +395,7 @@ jobs:
         if: matrix.os == 'netbsd'
         uses: vmactions/netbsd-vm@v1.5.3
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -309,7 +405,7 @@ jobs:
         if: matrix.os == 'dragonflybsd'
         uses: vmactions/dragonflybsd-vm@v1.3.5
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -319,7 +415,7 @@ jobs:
         if: matrix.os == 'midnightbsd'
         uses: vmactions/midnightbsd-vm@v1.0.8
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -329,7 +425,7 @@ jobs:
         if: matrix.os == 'solaris'
         uses: vmactions/solaris-vm@v1.4.2
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -339,7 +435,7 @@ jobs:
         if: matrix.os == 'omnios'
         uses: vmactions/omnios-vm@v1.3.8
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -349,7 +445,7 @@ jobs:
         if: matrix.os == 'haiku'
         uses: vmactions/haiku-vm@v1.1.6
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -359,7 +455,7 @@ jobs:
         if: matrix.os == 'almalinux'
         uses: vmactions/almalinux-vm@v1.0.1
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -369,7 +465,7 @@ jobs:
         if: matrix.os == 'alpine'
         uses: vmactions/alpine-vm@v1.0.2
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -379,7 +475,7 @@ jobs:
         if: matrix.os == 'blissos'
         uses: vmactions/blissos-vm@v1.0.3
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -389,7 +485,7 @@ jobs:
         if: matrix.os == 'debian'
         uses: vmactions/debian-vm@v1.0.1
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -399,7 +495,7 @@ jobs:
         if: matrix.os == 'ghostbsd'
         uses: vmactions/ghostbsd-vm@v1.0.5
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -409,7 +505,7 @@ jobs:
         if: matrix.os == 'hardenedbsd'
         uses: vmactions/hardenedbsd-vm@v1.0.1
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -419,7 +515,7 @@ jobs:
         if: matrix.os == 'hurd'
         uses: vmactions/hurd-vm@v1.0.2
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -429,7 +525,7 @@ jobs:
         if: matrix.os == 'nextbsd'
         uses: vmactions/nextbsd-vm@v1.0.2
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -439,7 +535,7 @@ jobs:
         if: matrix.os == 'openeuler'
         uses: vmactions/openeuler-vm@v1.0.4
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -449,7 +545,7 @@ jobs:
         if: matrix.os == 'openindiana'
         uses: vmactions/openindiana-vm@v1.2.0
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -459,7 +555,7 @@ jobs:
         if: matrix.os == 'opnsense'
         uses: vmactions/opnsense-vm@v1.0.1
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -469,7 +565,7 @@ jobs:
         if: matrix.os == 'plan9'
         uses: vmactions/plan9-vm@v1.0.2
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -479,7 +575,7 @@ jobs:
         if: matrix.os == 'reactos'
         uses: vmactions/reactos-vm@v1.0.5
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           #~ The only image this action publishes is i386, so there is no arch
           #~ to ask for here: passing matrix.arch would fail the boot. Callers
@@ -492,7 +588,7 @@ jobs:
         if: matrix.os == 'redox'
         uses: vmactions/redox-vm@v1.0.2
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -502,7 +598,7 @@ jobs:
         if: matrix.os == 'riscos'
         uses: vmactions/riscos-vm@v1.0.3
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           #~ armv7 is the only image this action publishes, so there is no arch
           #~ to ask for here: passing matrix.arch would fail the boot. Callers
@@ -515,7 +611,7 @@ jobs:
         if: matrix.os == 'rockylinux'
         uses: vmactions/rockylinux-vm@v1.0.3
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -525,7 +621,7 @@ jobs:
         if: matrix.os == 'tribblix'
         uses: vmactions/tribblix-vm@v1.0.7
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
@@ -535,20 +631,36 @@ jobs:
         if: matrix.os == 'ubuntu'
         uses: vmactions/ubuntu-vm@v1.0.2
         with:
-          release: ${{ inputs.os_version }}
+          release: ${{ matrix.os_version || inputs.os_version }}
           usesh: true
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
           run: sh .vm-task.sh
 
-      #~ - name: Upload coverage reports to Codecov
-        #~ uses: codecov/codecov-action@v7.1.1
-        #~ with:
-          #~ token: ${{ secrets.CODECOV_TOKEN }}
-          #~ root_dir: src
-          #~ flags: ${{inputs.os}}, ${{inputs.arch}}, ${{ inputs.toolchain }}
-          #~ name: ${{ inputs.platform_name }}-${{ inputs.arch }}-${{ inputs.toolchain }}
-          #~ verbose: true
+      - name: Prepare perl archive metadata
+        if: success() && inputs.export_perl_archive && matrix.perl_version != ''
+        shell: bash
+        run: |
+          asset="${{ steps.perlarchive.outputs.asset_name }}"
+          [ -f "$asset" ] || { echo "::error::Missing packaged archive ${asset} from VM"; exit 1; }
+          sha256sum "$asset" > "${asset}.sha256"
+          jq -n \
+            --arg release_tag '${{ steps.perlarchive.outputs.release_tag }}' \
+            --arg perl_version '${{ matrix.perl_version }}' \
+            --arg asset_name "$asset" \
+            '{release_tag:$release_tag,perl_version:$perl_version,asset_name:$asset_name}' \
+            > "${asset}.meta.json"
+
+      - name: Upload perl archive artifact
+        if: success() && inputs.export_perl_archive && matrix.perl_version != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: perl-archive-${{ env.JOBID }}
+          path: |
+            ${{ steps.perlarchive.outputs.asset_name }}
+            ${{ steps.perlarchive.outputs.asset_name }}.sha256
+            ${{ steps.perlarchive.outputs.asset_name }}.meta.json
+          retention-days: 1
 
       - name: Collect environment info
         if: always()
