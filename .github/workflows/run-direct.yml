@@ -254,8 +254,16 @@ jobs:
               echo "::error::Pre-built Perl archive not found at ${url}"
               exit 1
             fi
-            echo "::warning::Pre-built Perl archive not found at ${url}; falling back to building from source"
+            echo "::warning::Pre-built Perl archive not found at ${url}; checking workflow fallback cache / building from source"
           fi
+
+      - name: Restore fallback Perl cache
+        if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found != 'true'
+        id: cacheperl
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .ci-perl-cache
+          key: perl-fallback-${{ steps.perlarchive.outputs.asset_name }}
 
       - name: Extract central Perl archive
         if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found == 'true'
@@ -270,8 +278,22 @@ jobs:
           [ -x /tmp/perl-dist/bin/perl ]
           echo "/tmp/perl-dist/bin" >> "$GITHUB_PATH"
 
+      - name: Extract fallback Perl cache
+        if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          set -e
+          asset="${{ steps.perlarchive.outputs.asset_name }}"
+          mkdir -p "$(pwd)/perl-dist"
+          gzip -dc ".ci-perl-cache/${asset}" | (cd "$(pwd)/perl-dist" && tar -xpf -)
+          rm -rf .ci-perl-cache
+          if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
+          ln -s "$(pwd)/perl-dist" /tmp/perl-dist
+          [ -x /tmp/perl-dist/bin/perl ]
+          echo "/tmp/perl-dist/bin" >> "$GITHUB_PATH"
+
       - name: Build perl from source
-        if: matrix.perl_version != '' && (inputs.export_perl_archive || steps.fetchperl.outputs.found != 'true')
+        if: matrix.perl_version != '' && (inputs.export_perl_archive || (steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit != 'true'))
         shell: bash
         run: |
           set -e
@@ -302,14 +324,29 @@ jobs:
           cd "${start}"
           #~ Sentinel: never report success without a built perl binary.
           [ -x "${prefix}/bin/perl" ]
+          asset="${{ steps.perlarchive.outputs.asset_name }}"
           if [ "${{ inputs.export_perl_archive }}" = "true" ]; then
-            asset="${{ steps.perlarchive.outputs.asset_name }}"
             echo "Packaging central Perl archive ${asset}"
             (cd "${start}/perl-dist" && tar -cf - .) | gzip -c > "${start}/${asset}"
+          else
+            echo "Packaging fallback Perl cache ${asset}"
+            mkdir -p "${start}/.ci-perl-cache"
+            (cd "${start}/perl-dist" && tar -cf - .) | gzip -c > "${start}/.ci-perl-cache/${asset}"
           fi
           rm -rf "perl-${ver}" perl.tar.gz
-          #~ Subsequent steps (task + info) resolve `perl` to the fresh build.
           echo "${prefix}/bin" >> "$GITHUB_PATH"
+
+      - name: Save fallback Perl cache
+        if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit != 'true' && hashFiles('.ci-perl-cache/*.tar.gz') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .ci-perl-cache
+          key: ${{ steps.cacheperl.outputs.cache-primary-key }}
+
+      - name: Clean fallback Perl cache directory
+        if: always() && matrix.perl_version != '' && !inputs.export_perl_archive
+        shell: bash
+        run: rm -rf .ci-perl-cache
 
       - name: Run task
         shell: bash

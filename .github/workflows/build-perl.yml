@@ -47,6 +47,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RUNNER_IN: ${{ toJSON(inputs.runner || 'all') }}
           PERL_IN: ${{ toJSON(inputs.perl_version || '') }}
           TABLE_IN: ${{ toJSON(inputs.table || '') }}
@@ -243,6 +244,7 @@ jobs:
       - name: Upload missing archives to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
           metas=(archives/*.meta.json)
@@ -270,13 +272,12 @@ jobs:
                 --notes "Immutable pre-built Perl ${pver} installation archives for workflow-testing." \
                 --target "$GITHUB_SHA" || true
               for _ in 1 2 3; do
-                gh release view "$tag" >/dev/null 2>&1 && break
+                if gh release view "$tag" >/dev/null 2>&1; then break; fi
                 sleep 2
               done
-              gh release view "$tag" >/dev/null 2>&1
             fi
 
-            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
+            if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qxF "$asset"; then
               echo "::notice::${asset} already exists on ${tag}; leaving original unmodified."
               echo "- \`${tag}\` / \`${asset}\` (already exists, kept original)" >> "$GITHUB_STEP_SUMMARY"
               continue
@@ -284,11 +285,12 @@ jobs:
 
             # Never pass --clobber so GitHub Releases also enforces immutability
             if ! gh release upload "$tag" "$tar_file" "$sha_file"; then
-              if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
+              if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qxF "$asset"; then
                 echo "::notice::${asset} was published concurrently on ${tag}; leaving original unmodified."
                 echo "- \`${tag}\` / \`${asset}\` (already exists, kept original)" >> "$GITHUB_STEP_SUMMARY"
                 continue
               fi
+              echo "::error::Failed to upload ${asset} to release ${tag}"
               exit 1
             fi
             echo "- \`${tag}\` / \`${asset}\` (published)" >> "$GITHUB_STEP_SUMMARY"

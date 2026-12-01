@@ -227,9 +227,24 @@ jobs:
               echo "::error::Pre-built Perl archive not found at ${url}"
               exit 1
             fi
-            echo "::warning::Pre-built Perl archive not found at ${url}; falling back to building from source inside VM"
+            echo "::warning::Pre-built Perl archive not found at ${url}; checking workflow fallback cache / building from source inside VM"
           fi
 
+      - name: Restore fallback Perl cache
+        if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found != 'true'
+        id: cacheperl
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .ci-perl-cache
+          key: perl-fallback-${{ steps.perlarchive.outputs.asset_name }}
+
+      - name: Stage cached fallback Perl archive for VM
+        if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          set -e
+          mv ".ci-perl-cache/${{ steps.perlarchive.outputs.asset_name }}" .ci-perl-dist.tar.gz
+          rm -rf .ci-perl-cache
       #~ Written on the host, sourced inside the VM run script below (local
       #~ composite actions cannot be used cross-repo, so this is a file).
       - name: Write perl build helper
@@ -337,6 +352,12 @@ jobs:
                 (cd "$(pwd)/perl-dist" && tar -cf - .) | gzip -c > '${{ steps.perlarchive.outputs.asset_name }}'
                 status=$?
                 [ "$status" -eq 0 ] || { echo "!! failed to package Perl archive" >&2; exit 1; }
+              else
+                echo "Packaging fallback Perl cache ${{ steps.perlarchive.outputs.asset_name }}"
+                mkdir -p .ci-perl-cache
+                (cd "$(pwd)/perl-dist" && tar -cf - .) | gzip -c > '.ci-perl-cache/${{ steps.perlarchive.outputs.asset_name }}'
+                status=$?
+                [ "$status" -eq 0 ] || { echo "!! failed to package fallback Perl archive" >&2; exit 1; }
               fi
             fi
             [ -x /tmp/perl-dist/bin/perl ] || { echo "!! /tmp/perl-dist/bin/perl missing" >&2; exit 1; }
@@ -636,6 +657,20 @@ jobs:
           arch: ${{ matrix.arch }}
           prepare: ${{ matrix.prepare }}
           run: sh .vm-task.sh
+
+      #~ Runs even if the VM task failed, provided ci_build_perl succeeded and
+      #~ packaged .ci-perl-cache/*.tar.gz before the task ran.
+      - name: Save fallback Perl cache
+        if: (success() || failure()) && matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit != 'true' && hashFiles('.ci-perl-cache/*.tar.gz') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .ci-perl-cache
+          key: ${{ steps.cacheperl.outputs.cache-primary-key }}
+
+      - name: Clean fallback Perl cache directory
+        if: always() && matrix.perl_version != '' && !inputs.export_perl_archive
+        shell: bash
+        run: rm -rf .ci-perl-cache
 
       - name: Prepare perl archive metadata
         if: success() && inputs.export_perl_archive && matrix.perl_version != ''
