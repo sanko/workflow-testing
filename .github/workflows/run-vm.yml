@@ -17,11 +17,11 @@ on:
         required: true
         type: string
       os_version:
-        description: 'Release/version forwarded to vmactions'
+        description: "Release/version forwarded to vmactions"
         required: false
         type: string
       host_os:
-        description: 'Runner label hosting the VM (defaults to ubuntu-latest)'
+        description: "Runner label hosting the VM (defaults to ubuntu-latest)"
         required: false
         type: string
       task:
@@ -36,7 +36,7 @@ on:
           nested submodules. Empty (the default) fetches none.
         required: false
         type: string
-        default: ''
+        default: ""
       continue_on_error:
         description: >
           Report failed matrix entries without failing the caller's run.
@@ -52,21 +52,21 @@ on:
           ignore it.
         required: false
         type: string
-        default: ''
+        default: ""
       perl_repo:
         description: >
           GitHub repository (owner/name) hosting pre-built Perl release
           archives. Defaults to sanko/workflow-testing.
         required: false
         type: string
-        default: 'sanko/workflow-testing'
+        default: "sanko/workflow-testing"
       perl_ref:
         description: >
           Branch/ref in perl_repo containing build-perl.yml when auto-dispatching
           missing combinations. Defaults to main.
         required: false
         type: string
-        default: 'main'
+        default: "main"
       export_perl_archive:
         description: >
           Internal flag used by build-perl.yml to package and upload the built
@@ -327,6 +327,8 @@ jobs:
         shell: bash
         run: |
           cat > .vm-task.sh <<'EOF'
+          #~ Suppress noisy Perl locale startup warnings in VMs (e.g. Haiku with LANG=C.UTF-8).
+          export PERL_BADLANG=0
           #~ Provision perl from the pre-fetched central archive, or build from
           #~ source when missing / exporting. Symlink /tmp/perl-dist -> ./perl-dist
           #~ so the compiled prefix matches across all callers.

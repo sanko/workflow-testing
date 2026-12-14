@@ -26,7 +26,7 @@ on:
           nested submodules. Empty (the default) fetches none.
         required: false
         type: string
-        default: ''
+        default: ""
       test_files:
         description: >
           Test file pattern, normally taken from the caller's [test:...] tag.
@@ -34,21 +34,21 @@ on:
           ignore it.
         required: false
         type: string
-        default: ''
+        default: ""
       perl_repo:
         description: >
           GitHub repository (owner/name) hosting pre-built Perl release
           archives. Defaults to sanko/workflow-testing.
         required: false
         type: string
-        default: 'sanko/workflow-testing'
+        default: "sanko/workflow-testing"
       perl_ref:
         description: >
           Branch/ref in perl_repo containing build-perl.yml when auto-dispatching
           missing combinations. Defaults to main.
         required: false
         type: string
-        default: 'main'
+        default: "main"
       export_perl_archive:
         description: >
           Internal flag used by build-perl.yml to package and upload the built
@@ -87,6 +87,8 @@ jobs:
       #~ 60 req/hr rate limit. The builder's HTTP::Tiny sends it as an
       #~ Authorization: Bearer header when GITHUB_TOKEN is set.
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      #~ Suppress noisy Perl locale startup warnings in VMs (e.g. Haiku with LANG=C.UTF-8).
+      PERL_BADLANG: 0
       #~ Raw user-defined name (may contain spaces/slashes); used only to
       #~ compute the filesystem-safe FNAME below.
       RAW_NAME: ${{ matrix.name || '' }}
