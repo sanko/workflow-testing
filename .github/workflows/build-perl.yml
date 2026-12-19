@@ -54,35 +54,113 @@ jobs:
           DEFAULT_TABLE: |
             {
               "dragonflybsd": [
+                {"name":"Intel","platform_name":"dragonflybsd","os":"dragonflybsd","os_version":"6.4.0","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","prepare":"pkg update && pkg upgrade -y && pkg install -y perl5 gcc gmake curl"},
                 {"name":"Intel","platform_name":"dragonflybsd","os":"dragonflybsd","os_version":"6.4.0","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","prepare":"pkg update && pkg upgrade -y && pkg install -y perl5 gcc gmake curl"}
               ],
+              "hurd": [
+                {"name":"Intel","platform_name":"hurd","os":"hurd","os_version":"2025","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","prepare":"apt-get update && apt-get install -y build-essential curl libcrypt-dev"}
+              ],
               "linux": [
-                {"name":"Intel [Ubuntu 26.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-26.04","toolchain":"gcc"},
-                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc"},
+                {"name":"Intel [Ubuntu 26.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-26.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","variant":"default","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Dusethreads","variant":"threads","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Duselongdouble","variant":"longdouble","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Dusequadmath","variant":"quadmath","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING","variant":"debug","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING=both","variant":"debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING=-g","variant":"debugging-g","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Doptimize=-g","variant":"optimize-g","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING=none","variant":"debugging-none","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-UDEBUGGING","variant":"nodebugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Dusethreads -DDEBUGGING=both","variant":"threads-debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Dusethreads -Duselongdouble -DDEBUGGING=both","variant":"threads-longdouble-debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Dusethreads -Dusequadmath -DDEBUGGING=both","variant":"threads-quadmath-debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Dusethreads","variant":"threads","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Duselongdouble","variant":"longdouble","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Dusequadmath","variant":"quadmath","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING","variant":"debug","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING=both","variant":"debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING=-g","variant":"debugging-g","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Doptimize=-g","variant":"optimize-g","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING=none","variant":"debugging-none","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-UDEBUGGING","variant":"nodebugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Dusethreads -DDEBUGGING=both","variant":"threads-debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Dusethreads -Duselongdouble -DDEBUGGING=both","variant":"threads-longdouble-debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Dusethreads -Dusequadmath -DDEBUGGING=both","variant":"threads-quadmath-debugging","platform_name":"linux","os":"ubuntu-24.04","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.40.2","configure":"-Dcc=clang","platform_name":"linux","os":"ubuntu-24.04","toolchain":"clang","prepare":"sudo apt-get update -y && sudo apt-get install -y clang build-essential libcrypt-dev"},
+                {"name":"Intel [Ubuntu 24.04]","arch":"x86_64","perl_version":"5.42.0","configure":"-Dcc=clang","platform_name":"linux","os":"ubuntu-24.04","toolchain":"clang","prepare":"sudo apt-get update -y && sudo apt-get install -y clang build-essential libcrypt-dev"},
                 {"name":"Intel [Ubuntu 22.04]","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-22.04","toolchain":"gcc"},
                 {"name":"ARM [Ubuntu 26.04]","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-26.04-arm","toolchain":"clang"},
+                {"name":"ARM [Ubuntu 24.04]","arch":"aarch64","perl_version":"5.40.2","configure":"-Dusethreads","variant":"threads","platform_name":"linux","os":"ubuntu-24.04-arm","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"ARM [Ubuntu 24.04]","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04-arm","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
                 {"name":"ARM [Ubuntu 24.04]","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04-arm","toolchain":"clang"},
+                {"name":"ARM [Ubuntu 24.04]","arch":"aarch64","perl_version":"5.42.0","configure":"-Dcc=clang","platform_name":"linux","os":"ubuntu-24.04-arm","toolchain":"clang","prepare":"sudo apt-get update -y && sudo apt-get install -y clang build-essential libcrypt-dev"},
                 {"name":"ARM [Ubuntu 22.04]","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-22.04-arm","toolchain":"clang"},
-                {"name":"RISC-V [Ubuntu 24.04]","arch":"riscv64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04-riscv","toolchain":"gcc"}
+                {"name":"RISC-V [Ubuntu 24.04]","arch":"riscv64","perl_version":"5.40.2","variant":"default","platform_name":"linux","os":"ubuntu-24.04-riscv","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"},
+                {"name":"RISC-V [Ubuntu 24.04]","arch":"riscv64","perl_version":"5.42.0","variant":"default","platform_name":"linux","os":"ubuntu-24.04-riscv","toolchain":"gcc","prepare":"sudo apt-get update -y && sudo apt-get install -y build-essential libcrypt-dev"}
               ],
               "macos": [
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","variant":"default","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","configure":"-Duselongdouble","variant":"longdouble","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","configure":"-DDEBUGGING","variant":"debug","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","configure":"-DDEBUGGING=both","variant":"debugging","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","configure":"-DDEBUGGING=-g","variant":"debugging-g","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","configure":"-Doptimize=-g","variant":"optimize-g","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","configure":"-DDEBUGGING=none","variant":"debugging-none","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.40.2","configure":"-UDEBUGGING","variant":"nodebugging","platform_name":"macos","os":"macos-15","toolchain":"clang"},
                 {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","variant":"default","platform_name":"macos","os":"macos-15","toolchain":"clang"},
-                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"}
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","configure":"-Duselongdouble","variant":"longdouble","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","configure":"-DDEBUGGING","variant":"debug","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","configure":"-DDEBUGGING=both","variant":"debugging","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","configure":"-DDEBUGGING=-g","variant":"debugging-g","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","configure":"-Doptimize=-g","variant":"optimize-g","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","configure":"-DDEBUGGING=none","variant":"debugging-none","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Apple Silicon","arch":"aarch64","perl_version":"5.42.0","configure":"-UDEBUGGING","variant":"nodebugging","platform_name":"macos","os":"macos-15","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","variant":"default","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","configure":"-Duselongdouble","variant":"longdouble","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING","variant":"debug","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING=both","variant":"debugging","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING=-g","variant":"debugging-g","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","configure":"-Doptimize=-g","variant":"optimize-g","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","configure":"-DDEBUGGING=none","variant":"debugging-none","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.40.2","configure":"-UDEBUGGING","variant":"nodebugging","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","variant":"default","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","configure":"-Duselongdouble","variant":"longdouble","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING","variant":"debug","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING=both","variant":"debugging","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING=-g","variant":"debugging-g","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","configure":"-Doptimize=-g","variant":"optimize-g","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","configure":"-DDEBUGGING=none","variant":"debugging-none","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"},
+                {"name":"Intel","arch":"x86_64","perl_version":"5.42.0","configure":"-UDEBUGGING","variant":"nodebugging","platform_name":"macos","os":"macos-15-intel","toolchain":"clang"}
               ],
               "netbsd": [
                 {"name":"Intel","platform_name":"netbsd","os":"netbsd","os_version":"10.1","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","prepare":"export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/10.1/All && /usr/sbin/pkg_add perl curl gmake"},
-                {"name":"ARM","platform_name":"netbsd","os":"netbsd","os_version":"10.1","arch":"aarch64","toolchain":"gcc","perl_version":"5.42.0","prepare":"export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/10.1/All && /usr/sbin/pkg_add perl curl gmake"}
+                {"name":"ARM","platform_name":"netbsd","os":"netbsd","os_version":"10.1","arch":"aarch64","toolchain":"gcc","perl_version":"5.42.0","prepare":"export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/10.1/All && /usr/sbin/pkg_add perl curl gmake"},
+                {"name":"Intel","platform_name":"netbsd","os":"netbsd","os_version":"11.0","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.3","prepare":"/usr/sbin/pkg_add perl curl gmake"}
               ],
               "omnios": [
+                {"platform_name":"omnios","os":"omnios","os_version":"r151050","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","configure":"-A'ccflags=-D__EXTENSIONS__ -fno-lto'","prepare":"pkg install -v --accept developer/gcc13 system/header developer/build/make web/curl"},
+                {"platform_name":"omnios","os":"omnios","os_version":"r151050","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","variant":"dmake","prepare":"pkg install -v --accept developer/gcc13 system/header developer/build/make web/curl"},
+                {"platform_name":"omnios","os":"omnios","os_version":"r151050","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","configure":"-Dusethreads -Duseshrplib -A'ccflags=-D__EXTENSIONS__ -fno-lto'","variant":"threads-shared","prepare":"pkg install -v --accept developer/gcc13 system/header developer/build/make web/curl"},
                 {"platform_name":"omnios","os":"omnios","os_version":"r151050","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","configure":"-A'ccflags=-D__EXTENSIONS__ -fno-lto'","prepare":"pkg install -v --accept developer/gcc13 system/header developer/build/make web/curl"},
                 {"platform_name":"omnios","os":"omnios","os_version":"r151056","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","configure":"-A'ccflags=-D__EXTENSIONS__ -fno-lto'","prepare":"pkg install -v --accept developer/gcc13 system/header developer/build/make web/curl"}
               ],
               "openbsd": [
+                {"name":"Intel","platform_name":"openbsd","os":"openbsd","os_version":"7.8","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","prepare":"pkg_add gmake curl"},
+                {"name":"Intel","platform_name":"openbsd","os":"openbsd","os_version":"7.8","arch":"x86_64","toolchain":"clang","perl_version":"5.40.2","configure":"-Dcc=clang","prepare":"pkg_add gmake curl"},
                 {"name":"Intel","platform_name":"openbsd","os":"openbsd","os_version":"7.8","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","prepare":"pkg_add gmake curl"},
                 {"name":"ARM","platform_name":"openbsd","os":"openbsd","os_version":"7.8","arch":"aarch64","toolchain":"gcc","perl_version":"5.42.0","prepare":"pkg_add gmake curl"}
               ],
               "solaris": [
+                {"platform_name":"solaris","os":"solaris","os_version":"11.4","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","variant":"stock","prepare":"pkg install -v --accept perl-538 gcc developer/build/make bash web/curl"},
+                {"platform_name":"solaris","os":"solaris","os_version":"11.4","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","configure":"-A'ccflags=-D__EXTENSIONS__'","variant":"configured-extensions","prepare":"pkg install -v --accept perl-538 gcc developer/build/make bash web/curl"},
+                {"platform_name":"solaris","os":"solaris","os_version":"11.4","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.2","configure":"-Dusethreads -Duseshrplib -A'ccflags=-D__EXTENSIONS__'","variant":"threads-shared","prepare":"pkg install -v --accept perl-538 gcc developer/build/make bash web/curl"},
                 {"platform_name":"solaris","os":"solaris","os_version":"11.4","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.0","configure":"-A'ccflags=-D__EXTENSIONS__'","prepare":"pkg install -v --accept perl-538 gcc developer/build/make bash web/curl"}
+              ],
+              "windows": [
+                {"name":"Intel","platform_name":"windows","os":"windows-2022","arch":"x86_64","toolchain":"gcc","perl_version":"5.40.5.1"},
+                {"name":"Intel","platform_name":"windows","os":"windows-2022","arch":"x86_64","toolchain":"gcc","perl_version":"5.42.3.1"}
               ]
             }
         run: |
@@ -113,7 +191,7 @@ jobs:
               if not entry:
                   continue
               if entry == "all":
-                  selected_fams = {fam: set() for fam in table}
+                  selected_fams = {fam: None for fam in table}
                   break
               if "#" in entry:
                   fam, arch = entry.split("#", 1)
@@ -123,8 +201,11 @@ jobs:
               if fam not in table:
                   print(f"::warning::Ignoring unknown runner '{fam}'")
                   continue
-              selected_fams.setdefault(fam, set())
-              if c_arch:
+              if fam not in selected_fams:
+                  selected_fams[fam] = set() if c_arch else None
+              elif c_arch is None:
+                  selected_fams[fam] = None
+              if c_arch and selected_fams[fam] is not None:
                   selected_fams[fam].add(c_arch)
 
           if not selected_fams:
@@ -138,9 +219,7 @@ jobs:
           for fam, arch_filter in selected_fams.items():
               for item in table.get(fam, []):
                   os_name = item.get("os", "")
-                  if os_name.startswith("windows-") or item.get("platform_name") == "windows":
-                      continue
-                  if arch_filter and canon_arch(item.get("arch", "")) not in arch_filter:
+                  if arch_filter is not None and canon_arch(item.get("arch", "")) not in arch_filter:
                       continue
                   versions = perl_override if perl_override else ([item["perl_version"]] if item.get("perl_version") else [])
                   for pver in versions:
@@ -148,10 +227,13 @@ jobs:
                       spec["perl_version"] = pver
                       cfg = spec.get("configure", "") or ""
                       cfg_hash = "default" if not cfg else hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:12]
-                      os_ver = spec.get("os_version", "") or ""
-                      toolchain = spec.get("toolchain") or "default"
-                      ver_part = f"-{os_ver}" if os_ver else ""
-                      asset = f"perl-{pver}-{os_name}{ver_part}-{spec['arch']}-{toolchain}-{cfg_hash}.tar.gz"
+                      if os_name.startswith("windows-"):
+                          asset = f"perl-{pver}-windows-64bit-strawberry-{cfg_hash}.tar.gz"
+                      else:
+                          os_ver = spec.get("os_version", "") or ""
+                          toolchain = spec.get("toolchain") or "default"
+                          ver_part = f"-{os_ver}" if os_ver else ""
+                          asset = f"perl-{pver}-{os_name}{ver_part}-{spec['arch']}-{toolchain}-{cfg_hash}.tar.gz"
                       if asset in seen_assets:
                           continue
                       seen_assets.add(asset)

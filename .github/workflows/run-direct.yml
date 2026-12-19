@@ -138,40 +138,9 @@ jobs:
           arch: ${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}
 
       - name: Prepare environment
-        if: matrix.prepare != ''
+        if: matrix.prepare != '' && (runner.os != 'Windows' || matrix.perl_version == '')
         shell: bash
         run: ${{ matrix.prepare }}
-
-      #~ On Windows the git-bash MSYS2/Cygwin perl shadows Strawberry unless we
-      #~ put Strawberry first. choco installs to C:\Strawberry; its bin dirs were
-      #~ never added to PATH, so `perl` resolved to the MSYS build (which lacks
-      #~ dual-life ExtUtils modules like ExtUtils::Manifest) and any cpanm run
-      #~ under it died with a bogus "Can't locate <core module>". Prepend
-      #~ Strawberry's dirs via GITHUB_PATH (which prepends) so the Run-task step
-      #~ resolves perl/cpanm/gcc to Strawberry.
-      - name: Force Strawberry Perl on PATH (Windows)
-        if: runner.os == 'Windows' && matrix.perl_version == ''
-        shell: pwsh
-        run: |
-          $sb = 'C:\Strawberry'
-          foreach ($d in @("$sb\perl\site\bin", "$sb\perl\bin", "$sb\c\bin")) {
-            Add-Content -Path $env:GITHUB_PATH -Value $d
-          }
-
-      #~ Fail fast if the active perl is still an MSYS/Cygwin build. A native
-      #~ strawberry perl reports "MSWin32"; a Cygwin/MSYS perl reports "cygwin".
-      #~ We only assert on Windows where the shadowing can happen.
-      - name: Verify perl is native (not MSYS/Cygwin)
-        if: runner.os == 'Windows' && matrix.perl_version == ''
-        shell: pwsh
-        run: |
-          $os = & perl -e 'print $^O'
-          Write-Host "perl \$^O = $os"
-          $os = "$os".Trim()
-          if ($os -ne 'MSWin32') {
-            Write-Error "Active perl is '$os', expected 'MSWin32' (MSYS/Cygwin perl shadows Strawberry). Check PATH ordering."
-            exit 1
-          }
 
       #~ Deterministic central archive identity for this Perl combination.
       - name: Compute perl archive identity
@@ -184,6 +153,8 @@ jobs:
         run: |
           if command -v python3 >/dev/null 2>&1; then
             cfg_hash="$(python3 -c 'import hashlib,json,os; cfg=json.loads(os.environ["CFG_JSON"]) or ""; print("default" if not cfg else hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:12])')"
+          elif command -v python >/dev/null 2>&1; then
+            cfg_hash="$(python -c 'import hashlib,json,os; cfg=json.loads(os.environ["CFG_JSON"]) or ""; print("default" if not cfg else hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:12])')"
           else
             cfg_raw="$(printf '%s' "$CFG_JSON" | jq -r .)"
             if [ -z "$cfg_raw" ]; then
@@ -197,7 +168,11 @@ jobs:
             fi
           fi
           tag="perl-${{ matrix.perl_version }}"
-          asset="perl-${{ matrix.perl_version }}-${{ matrix.os }}-${{ matrix.arch }}-${TOOLCHAIN}-${cfg_hash}.tar.gz"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            asset="perl-${{ matrix.perl_version }}-windows-64bit-strawberry-${cfg_hash}.tar.gz"
+          else
+            asset="perl-${{ matrix.perl_version }}-${{ matrix.os }}-${{ matrix.arch }}-${TOOLCHAIN}-${cfg_hash}.tar.gz"
+          fi
           echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "asset_name=${asset}" >> "$GITHUB_OUTPUT"
           echo "download_url=https://github.com/${{ inputs.perl_repo }}/releases/download/${tag}/${asset}" >> "$GITHUB_OUTPUT"
@@ -220,8 +195,10 @@ jobs:
                 actual="$(sha256sum .ci-perl-dist.tar.gz | awk '{print $1}')"
               elif command -v shasum >/dev/null 2>&1; then
                 actual="$(shasum -a 256 .ci-perl-dist.tar.gz | awk '{print $1}')"
-              else
+              elif command -v python3 >/dev/null 2>&1; then
                 actual="$(python3 -c 'import sys,hashlib;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' .ci-perl-dist.tar.gz)"
+              else
+                actual="$(python -c 'import sys,hashlib;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' .ci-perl-dist.tar.gz)"
               fi
               if [ "$expected" != "$actual" ]; then
                 echo "::error::SHA-256 mismatch for .ci-perl-dist.tar.gz (expected ${expected}, got ${actual})"
@@ -256,7 +233,7 @@ jobs:
               echo "::error::Pre-built Perl archive not found at ${url}"
               exit 1
             fi
-            echo "::warning::Pre-built Perl archive not found at ${url}; checking workflow fallback cache / building from source"
+            echo "::warning::Pre-built Perl archive not found at ${url}; checking workflow fallback cache / provisioning"
           fi
 
       - name: Restore fallback Perl cache
@@ -272,13 +249,25 @@ jobs:
         shell: bash
         run: |
           set -e
-          mkdir -p "$(pwd)/perl-dist"
-          gzip -dc .ci-perl-dist.tar.gz | (cd "$(pwd)/perl-dist" && tar -xpf -)
-          rm -f .ci-perl-dist.tar.gz .ci-perl-dist.tar.gz.sha256
-          if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
-          ln -s "$(pwd)/perl-dist" /tmp/perl-dist
-          [ -x /tmp/perl-dist/bin/perl ]
-          echo "/tmp/perl-dist/bin" >> "$GITHUB_PATH"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            rm -rf /c/Strawberry
+            mkdir -p /c/Strawberry
+            if [ -x /c/Windows/System32/tar.exe ]; then
+              /c/Windows/System32/tar.exe -xzf .ci-perl-dist.tar.gz -C "C:/Strawberry"
+            else
+              gzip -dc .ci-perl-dist.tar.gz | (cd /c/Strawberry && tar -xpf -)
+            fi
+            rm -f .ci-perl-dist.tar.gz .ci-perl-dist.tar.gz.sha256
+            [ -x /c/Strawberry/perl/bin/perl.exe ]
+          else
+            mkdir -p "$(pwd)/perl-dist"
+            gzip -dc .ci-perl-dist.tar.gz | (cd "$(pwd)/perl-dist" && tar -xpf -)
+            rm -f .ci-perl-dist.tar.gz .ci-perl-dist.tar.gz.sha256
+            if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
+            ln -s "$(pwd)/perl-dist" /tmp/perl-dist
+            [ -x /tmp/perl-dist/bin/perl ]
+            echo "/tmp/perl-dist/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Extract fallback Perl cache
         if: matrix.perl_version != '' && !inputs.export_perl_archive && steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit == 'true'
@@ -286,16 +275,112 @@ jobs:
         run: |
           set -e
           asset="${{ steps.perlarchive.outputs.asset_name }}"
-          mkdir -p "$(pwd)/perl-dist"
-          gzip -dc ".ci-perl-cache/${asset}" | (cd "$(pwd)/perl-dist" && tar -xpf -)
-          rm -rf .ci-perl-cache
-          if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
-          ln -s "$(pwd)/perl-dist" /tmp/perl-dist
-          [ -x /tmp/perl-dist/bin/perl ]
-          echo "/tmp/perl-dist/bin" >> "$GITHUB_PATH"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            rm -rf /c/Strawberry
+            mkdir -p /c/Strawberry
+            if [ -x /c/Windows/System32/tar.exe ]; then
+              /c/Windows/System32/tar.exe -xzf ".ci-perl-cache/${asset}" -C "C:/Strawberry"
+            else
+              gzip -dc ".ci-perl-cache/${asset}" | (cd /c/Strawberry && tar -xpf -)
+            fi
+            rm -rf .ci-perl-cache
+            [ -x /c/Strawberry/perl/bin/perl.exe ]
+          else
+            mkdir -p "$(pwd)/perl-dist"
+            gzip -dc ".ci-perl-cache/${asset}" | (cd "$(pwd)/perl-dist" && tar -xpf -)
+            rm -rf .ci-perl-cache
+            if [ -L /tmp/perl-dist ]; then rm -f /tmp/perl-dist; elif [ -e /tmp/perl-dist ]; then rm -rf /tmp/perl-dist; fi
+            ln -s "$(pwd)/perl-dist" /tmp/perl-dist
+            [ -x /tmp/perl-dist/bin/perl ]
+            echo "/tmp/perl-dist/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install Strawberry Perl (Windows)
+        if: runner.os == 'Windows' && matrix.perl_version != '' && (inputs.export_perl_archive || (steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit != 'true'))
+        shell: bash
+        run: |
+          set -e
+          start="$(pwd)"
+          ver="${{ matrix.perl_version }}"
+          url=""
+          expected_sha=""
+          PYBIN=""
+          if command -v python3 >/dev/null 2>&1; then
+            PYBIN=python3
+          elif command -v python >/dev/null 2>&1; then
+            PYBIN=python
+          fi
+          if [ -n "$PYBIN" ]; then
+            info="$("$PYBIN" - "$ver" <<'PY' || true
+          import json, sys, urllib.request
+          ver = sys.argv[1]
+          def vkey(v):
+              return tuple(int(p) if p.isdigit() else 0 for p in v.split("."))
+          try:
+              with urllib.request.urlopen("https://strawberryperl.com/releases.json", timeout=20) as r:
+                  data = json.load(r)
+          except Exception:
+              sys.exit(0)
+          x64 = [e for e in data if "x64" in (e.get("archname") or "") and e.get("edition", {}).get("portable", {}).get("url")]
+          match = next((e for e in x64 if e.get("version") == ver), None)
+          if match is None:
+              prefix = ver + "."
+              cands = sorted([e for e in x64 if (e.get("version") or "").startswith(prefix)], key=lambda e: vkey(e.get("version", "")), reverse=True)
+              if cands:
+                  match = cands[0]
+          if match:
+              p = match["edition"]["portable"]
+              print(p["url"])
+              print(p.get("sha256", ""))
+          PY
+            )"
+            url="$(printf '%s\n' "$info" | sed -n '1p')"
+            expected_sha="$(printf '%s\n' "$info" | sed -n '2p')"
+          fi
+          if [ -z "$url" ]; then
+            nodots="$(printf '%s' "$ver" | tr -d '.')"
+            url="https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/SP_${nodots}_64bit/strawberry-perl-${ver}-64bit-portable.zip"
+          fi
+          echo "Fetching ${url}"
+          curl -fSL --retry 3 -o /c/strawberry.zip "${url}"
+          if [ -n "$expected_sha" ]; then
+            actual_sha="$(sha256sum /c/strawberry.zip | awk '{print $1}')"
+            if [ "$expected_sha" != "$actual_sha" ]; then
+              echo "::error::SHA-256 mismatch for strawberry.zip (expected ${expected_sha}, got ${actual_sha})"
+              exit 1
+            fi
+          fi
+          rm -rf /c/Strawberry
+          mkdir -p /c/Strawberry
+          if [ -x /c/Windows/System32/tar.exe ]; then
+            /c/Windows/System32/tar.exe -xf "C:/strawberry.zip" -C "C:/Strawberry"
+          else
+            powershell -NoProfile -Command "Expand-Archive -Path 'C:/strawberry.zip' -DestinationPath 'C:/Strawberry' -Force -ErrorAction Stop"
+          fi
+          rm -f /c/strawberry.zip
+          [ -x /c/Strawberry/perl/bin/perl.exe ]
+
+          asset="${{ steps.perlarchive.outputs.asset_name }}"
+          win_start="$(cygpath -w "$start")"
+          if [ "${{ inputs.export_perl_archive }}" = "true" ]; then
+            echo "Packaging central Perl archive ${asset}"
+            if [ -x /c/Windows/System32/tar.exe ]; then
+              /c/Windows/System32/tar.exe -czf "${win_start}\\${asset}" -C "C:/Strawberry" .
+            else
+              (cd /c/Strawberry && tar -cf - .) | gzip -c > "${start}/${asset}"
+            fi
+          else
+            echo "Packaging fallback Perl cache ${asset}"
+            mkdir -p "${start}/.ci-perl-cache"
+            if [ -x /c/Windows/System32/tar.exe ]; then
+              /c/Windows/System32/tar.exe -czf "${win_start}\\.ci-perl-cache\\${asset}" -C "C:/Strawberry" .
+            else
+              (cd /c/Strawberry && tar -cf - .) | gzip -c > "${start}/.ci-perl-cache/${asset}"
+            fi
+          fi
 
       - name: Build perl from source
-        if: matrix.perl_version != '' && (inputs.export_perl_archive || (steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit != 'true'))
+        if: runner.os != 'Windows' && matrix.perl_version != '' && (inputs.export_perl_archive || (steps.fetchperl.outputs.found != 'true' && steps.cacheperl.outputs.cache-hit != 'true'))
         shell: bash
         run: |
           set -e
@@ -350,6 +435,44 @@ jobs:
         shell: bash
         run: rm -rf .ci-perl-cache
 
+      #~ Run prepare after Strawberry Perl is extracted on Windows so additions
+      #~ to C:\Strawberry (e.g. dmake) are not wiped by extraction.
+      - name: Prepare environment (Windows)
+        if: matrix.prepare != '' && runner.os == 'Windows' && matrix.perl_version != ''
+        shell: bash
+        run: ${{ matrix.prepare }}
+
+      #~ On Windows the git-bash MSYS2/Cygwin perl shadows Strawberry unless we
+      #~ put Strawberry first. choco installs to C:\Strawberry; its bin dirs were
+      #~ never added to PATH, so `perl` resolved to the MSYS build (which lacks
+      #~ dual-life ExtUtils modules like ExtUtils::Manifest) and any cpanm run
+      #~ under it died with a bogus "Can't locate <core module>". Prepend
+      #~ Strawberry's dirs via GITHUB_PATH (which prepends) so the Run-task step
+      #~ resolves perl/cpanm/gcc to Strawberry.
+      - name: Force Strawberry Perl on PATH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $sb = 'C:\Strawberry'
+          foreach ($d in @("$sb\perl\site\bin", "$sb\perl\bin", "$sb\c\bin")) {
+            Add-Content -Path $env:GITHUB_PATH -Value $d
+          }
+
+      #~ Fail fast if the active perl is still an MSYS/Cygwin build. A native
+      #~ strawberry perl reports "MSWin32"; a Cygwin/MSYS perl reports "cygwin".
+      #~ We only assert on Windows where the shadowing can happen.
+      - name: Verify perl is native (not MSYS/Cygwin)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $os = & perl -e 'print $^O'
+          Write-Host "perl \$^O = $os"
+          $os = "$os".Trim()
+          if ($os -ne 'MSWin32') {
+            Write-Error "Active perl is '$os', expected 'MSWin32' (MSYS/Cygwin perl shadows Strawberry). Check PATH ordering."
+            exit 1
+          }
+
       - name: Run task
         shell: bash
         run: |
@@ -365,7 +488,11 @@ jobs:
               #~ /usr/bin ahead of the VS bin dir, shadowing link.exe with the
               #~ MSYS coreutils link, which fails on "-out:..."). The wrapped
               #~ shared libraries are compiled with cl via AFFIX_CC/AFFIX_CXX.
-              msb="$(cygpath -u "$VCToolsInstallDir")bin/Hostx64/x64"
+              if [ "${{ matrix.arch }}" = "aarch64" ]; then
+                msb="$(cygpath -u "$VCToolsInstallDir")bin/Hostarm64/arm64"
+              else
+                msb="$(cygpath -u "$VCToolsInstallDir")bin/Hostx64/x64"
+              fi
               export PATH="$msb:/c/Strawberry/perl/site/bin:/c/Strawberry/perl/bin:/c/Strawberry/c/bin:$PATH"
             else
               export PATH="/c/Strawberry/perl/site/bin:/c/Strawberry/perl/bin:/c/Strawberry/c/bin:$PATH"
@@ -387,8 +514,10 @@ jobs:
             sha256sum "$asset" > "${asset}.sha256"
           elif command -v shasum >/dev/null 2>&1; then
             shasum -a 256 "$asset" > "${asset}.sha256"
-          else
+          elif command -v python3 >/dev/null 2>&1; then
             python3 -c 'import sys,hashlib;h=hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest();print(f"{h}  {sys.argv[1]}")' "$asset" > "${asset}.sha256"
+          else
+            python -c 'import sys,hashlib;h=hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest();print(f"{h}  {sys.argv[1]}")' "$asset" > "${asset}.sha256"
           fi
           jq -n \
             --arg release_tag '${{ steps.perlarchive.outputs.release_tag }}' \
@@ -430,7 +559,7 @@ jobs:
             debian)        family='Debian' ;;
             ghostbsd)      family='GhostBSD' ;;
             hardenedbsd)   family='HardenedBSD' ;;
-            hurd)           family='Hurd' ;;
+            hurd)          family='Hurd' ;;
             nextbsd)       family='NextBSD' ;;
             openeuler)     family='openEuler' ;;
             openindiana)   family='OpenIndiana' ;;
